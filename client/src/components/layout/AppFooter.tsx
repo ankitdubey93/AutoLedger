@@ -1,10 +1,11 @@
 import { Link } from 'react-router-dom';
+import { cx } from '../../utils/cx';
 
-/** A slim footer under every signed-in page. */
-export default function AppFooter() {
+/** A slim footer under every signed-in page. `className` lets the shell hide it on the dashboard on a short screen. */
+export default function AppFooter({ className }: { className?: string | undefined }) {
   const year = new Date().getFullYear();
   return (
-    <footer className="no-print mt-auto px-4 md:px-7 py-5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]">
+    <footer className={cx('no-print mt-auto px-4 md:px-7 py-5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted)]', className)}>
       <span>© {year} AutoLedger</span>
       <div className="flex items-center gap-3">
         <span className="hidden sm:inline">

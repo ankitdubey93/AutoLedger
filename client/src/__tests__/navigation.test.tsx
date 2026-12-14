@@ -336,18 +336,18 @@ describe('Sidebar navigation', () => {
     // The longest walk through the shell in this file, so it gets more room under a parallel run.
   }, 20000);
 
-  it("the dashboard's recent-entry link points at the journals page", async () => {
+  it("the dashboard's recent-entry link opens that journal entry", async () => {
     renderAt('/', onboarded);
 
-    const entryLink = await screen.findByRole('link', { name: formatDate('2026-01-10') });
-    expect(entryLink).toHaveAttribute('href', '/journals');
+    const entryLink = await screen.findByRole('link', { name: new RegExp(`Opening balance.*${formatDate('2026-01-10')}`) });
+    expect(entryLink).toHaveAttribute('href', '/journals/je-1');
   });
 
-  it('the Assets tile links to the trial balance filtered by type', async () => {
+  it('the net income tile links to the profit and loss report', async () => {
     renderAt('/', onboarded);
 
-    const tile = await screen.findByRole('link', { name: /assets/i });
-    expect(tile).toHaveAttribute('href', '/trial-balance?type=Asset');
+    const tile = await screen.findByRole('link', { name: /net income, year to date/i });
+    expect(tile).toHaveAttribute('href', '/reports/profit-and-loss');
   });
 
   it('the cash tile links to settings when no cash account is configured', async () => {

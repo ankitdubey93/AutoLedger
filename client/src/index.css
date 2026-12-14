@@ -12,6 +12,17 @@
 @import "tailwindcss";
 
 /*
+ * `fit:` — a screen big enough for the one-screen dashboard: desktop or laptop
+ * width and at least 640px of height. Below it (phones, tablets, a very short
+ * window) the dashboard stacks and scrolls like any other page. A media query
+ * rather than measuring heights in JS, so it costs no re-render and no layout
+ * shift.
+ */
+@custom-variant fit (@media (min-width: 64rem) and (min-height: 40rem));
+/* `short:` — the same screens when they are no taller than a laptop's browser (≤832px). Declared after `fit` so it wins where both apply. */
+@custom-variant short (@media (min-width: 64rem) and (min-height: 40rem) and (max-height: 52rem));
+
+/*
  * Tailwind's stock palette, pointed at the semantic tokens. About 200 status
  * badges across the app were written `bg-amber-500/10 text-amber-400`, and those
  * fixed shades were unreadable on a light background. Redefining the colours
@@ -267,6 +278,18 @@ body {
     border-color var(--dur) var(--ease),
     box-shadow var(--dur) var(--ease),
     transform var(--dur) var(--ease);
+}
+
+/* The one-screen dashboard's panels: tighter padding so six panels fit a laptop. */
+.card--compact {
+  padding: 1rem 1.25rem;
+}
+
+/* Same range as the `short:` variant: a laptop-height window. */
+@media (min-width: 64rem) and (min-height: 40rem) and (max-height: 52rem) {
+  .card--compact {
+    padding: 0.75rem 1rem;
+  }
 }
 
 /* Opt-in: a card that is itself a link or a clickable surface. */
@@ -1264,6 +1287,8 @@ a[class*="bg-[var(--accent)]"]:hover {
 
 .nav-rail-link:hover { background: var(--panel-2); color: var(--text); }
 .nav-rail-link[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+/* The collapsed rail's section button: the section holds the current page, or its flyout is open. */
+.nav-rail-link--active { background: var(--accent-soft); }
 
 /* The logo's shape never quite settles. */
 .brand-blob {

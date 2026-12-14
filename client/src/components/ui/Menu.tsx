@@ -13,6 +13,8 @@ export interface MenuItem {
   shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
+  /** The page this link leads to is the one being shown: `aria-current="page"` and the accent style. */
+  current?: boolean;
 }
 
 export interface MenuRenderProps {
@@ -32,6 +34,10 @@ export interface MenuProps {
   /** Accessible name for the menu panel itself (role="menu"). */
   panelLabel: string;
   panelClassName?: string;
+  /** `below` (default) drops the panel under the trigger; `right` opens it beside the trigger, as a flyout from a rail. */
+  placement?: 'below' | 'right';
+  /** A visible title at the top of the panel; not an item, so arrow keys skip it. */
+  heading?: string;
 }
 
 /**
@@ -45,7 +51,7 @@ export interface MenuProps {
  * move within the menu; Escape and an outside click/Tab close it and return
  * focus to the trigger; selecting an item both runs its action and closes.
  */
-export default function Menu({ trigger, items, align = 'left', panelLabel, panelClassName }: MenuProps) {
+export default function Menu({ trigger, items, align = 'left', panelLabel, panelClassName, placement = 'below', heading }: MenuProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -137,11 +143,16 @@ export default function Menu({ trigger, items, align = 'left', panelLabel, panel
           aria-label={panelLabel}
           onKeyDown={handlePanelKeyDown}
           className={cx(
-            'animate-pop-in absolute z-30 mt-1.5 min-w-[12rem] rounded-[1.125rem] bg-[var(--panel)] p-1.5 shadow-[var(--shadow-lg)]',
-            align === 'right' ? 'right-0' : 'left-0',
+            'animate-pop-in absolute z-30 min-w-[12rem] rounded-[1.125rem] bg-[var(--panel)] p-1.5 shadow-[var(--shadow-lg)]',
+            placement === 'right' ? 'left-full top-0 ml-3' : cx('mt-1.5', align === 'right' ? 'right-0' : 'left-0'),
             panelClassName,
           )}
         >
+          {heading !== undefined && (
+            <p aria-hidden="true" className="m-0 px-3 pt-1.5 pb-1 text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
+              {heading}
+            </p>
+          )}
           {items.map((item, index) => {
             if (item.type === 'separator') {
               return <div key={`sep-${index}`} role="separator" className="my-1 h-px bg-[var(--border)]" />;
@@ -160,7 +171,9 @@ export default function Menu({ trigger, items, align = 'left', panelLabel, panel
                 ? 'cursor-not-allowed opacity-50'
                 : item.danger
                   ? 'text-[var(--bad)] hover:bg-[var(--bad-soft)]'
-                  : 'text-[var(--text)] hover:bg-[var(--panel-2)]',
+                  : item.current
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
+                    : 'text-[var(--text)] hover:bg-[var(--panel-2)]',
             );
             // `key` is passed directly on each element below, not through this
             // spread — React 19 warns ("a props object containing a key prop
@@ -174,6 +187,7 @@ export default function Menu({ trigger, items, align = 'left', panelLabel, panel
               tabIndex: -1,
               className: itemClassName,
               'aria-disabled': item.disabled || undefined,
+              'aria-current': item.current ? ('page' as const) : undefined,
             };
             if (item.to !== undefined && !item.disabled) {
               return (

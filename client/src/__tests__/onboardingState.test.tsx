@@ -1,11 +1,12 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../context/AuthContext';
 import { OrgProvider } from '../context/OrgContext';
 import ProductRoutes from '../routes/ProductRoutes';
-import SetupChecklist from '../Pages/home/SetupChecklist';
+import { buildAttentionRows } from '../Pages/home/AttentionList';
+import type { OnboardingChecklistItem } from '../services/fetchServices';
 import { permissionsFor } from './helpers/permissions';
 
 /**
@@ -189,7 +190,9 @@ describe('Skip for now', () => {
   });
 });
 
-describe('the setup checklist', () => {
+describe('setup tasks on the dashboard', () => {
+  // The setup checklist card became rows in the dashboard's "Needs attention"
+  // list; the rule it carried stays: tasks by name, never internal module tags.
   function item(module: string, status: string) {
     return {
       module,
@@ -201,44 +204,32 @@ describe('the setup checklist', () => {
       completedAt: null,
       skippedAt: null,
       updatedAt: null,
-    };
+    } as unknown as OnboardingChecklistItem;
   }
 
-  function renderChecklist(items: unknown[]) {
-    fetchMock.mockImplementation((input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/onboarding')) {
-        return Promise.resolve(jsonResponse(200, { success: true, count: items.length, items }));
-      }
-      return Promise.resolve(jsonResponse(404, { success: false, error: `unhandled in test: ${url}` }));
+  const quiet = {
+    receivables: { outstandingCents: 0, overdueCents: 0, draftCount: 0, draftCents: 0, buckets: [] },
+    payables: { outstandingCents: 0, overdueCents: 0, draftCount: 0, draftCents: 0, awaitingReviewCount: 0, awaitingReviewCents: 0, buckets: [] },
+    currency: 'USD',
+    inboxWaiting: 0,
+    stock: null,
+  };
+
+  it('lists accounting and inventory by task name, never the internal module tags or the retired platform row', () => {
+    const rows = buildAttentionRows({
+      ...quiet,
+      setup: [item('ledger-core', 'NOT_STARTED'), item('stock', 'IN_PROGRESS'), item('ap-flow', 'NOT_STARTED'), item('platform', 'COMPLETED')],
     });
-    return render(
-      <MemoryRouter>
-        <SetupChecklist />
-      </MemoryRouter>,
-    );
-  }
-
-  it('lists accounting and inventory by task name, never the internal module tags or the retired platform row', async () => {
-    renderChecklist([
-      item('ledger-core', 'NOT_STARTED'),
-      item('stock', 'NOT_STARTED'),
-      item('ap-flow', 'NOT_STARTED'),
-      item('platform', 'COMPLETED'),
+    expect(rows.map((row) => [row.label, row.detail, row.to])).toEqual([
+      ['Finish accounting setup', 'Not started', '/onboarding'],
+      ['Set up inventory (optional)', 'In progress', '/inventory/setup'],
     ]);
-
-    expect(await screen.findByText('Finish setting up')).toBeInTheDocument();
-    expect(screen.getByText('Accounting setup')).toBeInTheDocument();
-    expect(screen.getByText('Inventory (optional)')).toBeInTheDocument();
-    const links = screen.getAllByRole('link', { name: 'Set up' });
-    expect(links.map((l) => l.getAttribute('href'))).toEqual(['/onboarding', '/inventory/setup']);
-    expect(screen.queryByText(/ap-flow|platform|ledger-core/)).not.toBeInTheDocument();
+    const visible = rows.map((row) => `${row.label} ${row.detail}`).join(' ');
+    expect(visible).not.toMatch(/ap-flow|platform|ledger-core|stock/);
   });
 
-  it('renders nothing once every task is complete', async () => {
-    renderChecklist([item('ledger-core', 'COMPLETED'), item('stock', 'COMPLETED')]);
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    expect(screen.queryByText('Finish setting up')).not.toBeInTheDocument();
+  it('adds nothing once every task is complete', () => {
+    const rows = buildAttentionRows({ ...quiet, setup: [item('ledger-core', 'COMPLETED'), item('stock', 'COMPLETED')] });
+    expect(rows).toEqual([]);
   });
 });

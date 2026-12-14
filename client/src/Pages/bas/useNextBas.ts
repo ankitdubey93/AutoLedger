@@ -1,16 +1,26 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { listBas } from '../../services/fetchServices';
 import { useCan } from '../../context/AuthContext';
 import { useRegion } from '../../context/LedgerSettingsContext';
-import { formatDate, orgToday } from '../../utils/date';
+import { orgToday } from '../../utils/date';
 
-/** Phase 49d — the next BAS deadline on the dashboard, for an Australian organization. */
-export default function NextBasBanner() {
+export interface NextBas {
+  dueDate: string;
+  to: string;
+  overdue: boolean;
+}
+
+/**
+ * Phase 49d — the next BAS deadline, for an Australian organization whose
+ * member may see BAS. `null` for everyone else, while loading, and on failure:
+ * the dashboard shows it as one "Needs attention" row and stands on its own
+ * without it (the BAS page reports its own errors).
+ */
+export function useNextBas(): NextBas | null {
   const region = useRegion();
   const can = useCan();
   const visible = region === 'AU' && can('bas.view');
-  const [next, setNext] = useState<{ dueDate: string; to: string } | null>(null);
+  const [next, setNext] = useState<NextBas | null>(null);
 
   useEffect(() => {
     if (!visible) return;
@@ -23,21 +33,13 @@ export default function NextBasBanner() {
         // A period still running has nothing to lodge yet, so it isn't a deadline.
         const unstarted = res.suggested.filter((p) => p.end < today).map((p) => ({ dueDate: p.dueDate, to: '/bas' }));
         const [first] = [...open, ...unstarted].sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1));
-        setNext(first ?? null);
+        setNext(first === undefined ? null : { ...first, overdue: first.dueDate < today });
       })
-      .catch(() => {
-        // The dashboard stands on its own; the BAS page reports its own errors.
-      });
+      .catch(() => undefined);
     return () => {
       ignore = true;
     };
   }, [visible]);
 
-  if (!visible || next === null) return null;
-  const overdue = next.dueDate < orgToday();
-  return (
-    <p className={`status ${overdue ? 'status--bad' : 'status--warn'} m-0`}>
-      {overdue ? 'A BAS is overdue' : 'Your next BAS is due'}: {formatDate(next.dueDate)}. <Link to={next.to}>Open BAS</Link>
-    </p>
-  );
+  return visible ? next : null;
 }

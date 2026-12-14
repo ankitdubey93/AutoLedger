@@ -4,8 +4,8 @@
 
 **Category:** React
 **Introduced by:** Phase 3 — LedgerCore's first real UI: a chart-of-accounts tree, a multi-line journal entry form, a trial balance grid
-**Extended by:** the 2026-11-06 Warm Current redesign (remapping Tailwind's palette in `@theme`, and a fourth unlayered-rule bug); a 2026-09-03 client-only UX revision — the cascade-layer rule below bit a second time, on the new app top bar; Phase 31 — a design-token rewrite and a three-way light/dark/system theme, covered in "Theming: custom properties, `data-theme`, and the no-flash inline script" below
-**Verified against:** Tailwind CSS 4.3.3, `@tailwindcss/vite` 4.3.3, Vite 8, React 19
+**Extended by:** the 2026-12-14 dashboard redesign (fitting a page to the viewport with `dvh`, `min-h-0` and `minmax(0, 1fr)`, `@custom-variant`, and whole-row clipping with a wrapping flex column); the 2026-11-06 Warm Current redesign (remapping Tailwind's palette in `@theme`, and a fourth unlayered-rule bug); a 2026-09-03 client-only UX revision — the cascade-layer rule below bit a second time, on the new app top bar; Phase 31 — a design-token rewrite and a three-way light/dark/system theme, covered in "Theming: custom properties, `data-theme`, and the no-flash inline script" below
+**Verified against:** Tailwind CSS 4.3.3, `@tailwindcss/vite` 4.3.3, Vite 8, React 19; the viewport-fit section also against Chrome (Playwright's Chromium build 1259) and Recharts 3.10.1, with the `fit`/`short` rule order read from the compiled CSS
 
 ---
 
@@ -158,6 +158,24 @@ The redesign found the same trap twice more. An unlayered `dl { display: grid }`
 
 Everything above warns about unlayered CSS beating utilities. Form fields used that deliberately. Field edges were 1.2:1 against the page, and more than 30 pages each carried a copy of the same classes asking for the faint border, so no single edit could reach them. An unlayered `input, select, textarea` rule overrides them all and catches fields written later. The same power that caused four bugs needs an explicit way out, so a field that truly has no box, like the command palette's, carries `.input-bare`. A test reads the tokens out of `index.css` through Vite's `?raw` import and computes the WCAG ratio, because jsdom does not apply this stylesheet and could never catch the regression.
 
+### Fitting a page to the viewport without measuring it (2026-12-14)
+
+The dashboard redesign asked for a page that never scrolls on a desktop or laptop: about 4,000px of stacked cards cut down to one screen. That is a height budget, and the obvious way to enforce one is to measure it in JavaScript: read `window.innerHeight`, subtract what sits above, and set a height. It was rejected because it renders twice (once to measure, once with the result), it has to re-run on every resize, banner dismissal and font load, and the first paint can be wrong. The budget is plain CSS instead, as a chain of four rules. Each fails without the next.
+
+1. **The shell is exactly one screen tall.** `AppShell` becomes `h-dvh overflow-hidden flex flex-col` on the dashboard only (`useIsDashboard()`, a `useMatch('/')`). `dvh` rather than `vh`, because on mobile browsers `100vh` is the height with the toolbar *hidden*, so a `100vh` page is taller than what you can see. `dvh` tracks the visible viewport.
+2. **Every flex ancestor gets `min-h-0`.** A flex item's default `min-height` is `auto`, which for a flex item resolves to its content's min-content height. So even with `flex: 1`, a column won't shrink below its content: it overflows the shell instead of fitting. `min-h-0` lets it shrink to the space it is given. This is the one people forget.
+3. **Grid tracks are `minmax(0, 1fr)`, not `1fr`.** `1fr` is shorthand for `minmax(auto, 1fr)`, and that `auto` minimum is, again, the content's min-content size. A chart wanting 260px would stretch its row past the budget. `minmax(0, 1.25fr) minmax(0, 1fr)` splits whatever height exists, 5:4, whatever is inside.
+4. **The chart fills its cell.** Recharts' `ResponsiveContainer height="100%"` measures its parent, which only has a definite height because steps 1–3 gave it one.
+
+**When the screen is too small to fit.** That's a media query, not code: Tailwind v4's `@custom-variant fit (@media (min-width: 64rem) and (min-height: 40rem));` in `index.css` defines a `fit:` prefix, so every rule above is written `fit:h-dvh`, `fit:min-h-0` and so on. Below 1024×640 (a phone, a tablet, a squashed window) none of them apply and the page stacks and scrolls normally. A second variant, `short:` (up to 832px tall), tightens padding on laptops. It is declared after `fit`, because Tailwind orders custom variants by declaration, so where both match, `short:` wins.
+
+**Showing whole rows, never half of one.** A list in a fixed-height card that has more rows than fit gets cut mid-row by `overflow: hidden`. The trick used for Recent activity, Business health and the aging legend: make the list a column flex container that wraps (`flex flex-col flex-wrap h-full overflow-hidden`), with every row full width. A row with no room left in the column wraps into a second column, entirely outside the card, and is clipped away whole. Fewer rows on a shorter screen, and none of them cut, with no measuring.
+
+**Three bugs this layout hit:**
+- **`p-4` did nothing on a card.** `.card` sets its padding in an unlayered rule, and no utility can beat an unlayered rule (see above). The dashboard's tighter cards use a `.card--compact` class, with the laptop padding in a matching media query.
+- **The collapsed sidebar's flyouts were hidden behind the page.** `position: sticky` always creates a stacking context, so the flyout's `z-30` only counted *inside* the sidebar. The page's cards come later in the DOM and have `transform` animations (their own stacking contexts), so they painted over it. The fix is a `z-index` on the sticky sidebar itself.
+- **The rail could not be `overflow-x: hidden` with flyouts.** CSS cannot have one axis `hidden` and the other `visible`: if either axis isn't `visible`, the other computes to `auto`. So a rail with `overflow-x: hidden; overflow-y: auto` clips anything positioned outside it, flyouts included. The collapsed rail (now eight section icons, not forty page icons) is short enough to need no scroll, so it has no overflow rule at all.
+
 ## Where it lives in this codebase
 
 - `client/vite.config.ts` — `tailwindcss()` in the plugins array; **there is no `tailwind.config.js`**
@@ -225,6 +243,21 @@ A: Because `localStorage` isn't guaranteed to be available or writable — some 
 
 **Q: `useTheme()` in this codebase returns a working default instead of throwing when there's no `<ThemeProvider>` above it — most of this project's other contexts throw. Why the different choice here?**
 A: Because of who calls it. `useOrg()` and `useAuth()` are read by page-level components that only ever render inside the full provider tree, so a throw is a real bug signal. `useTheme()` is read by shared shell components — the top bar's theme-toggle menu — that a lot of existing tests mount directly, without wrapping every one of them in a `<ThemeProvider>`. Throwing there would mean touching dozens of unrelated test files just to satisfy a context that has an obviously safe default (`system`, with a no-op setter) — the same value the CSS already renders with zero JavaScript. The rule isn't "contexts should never throw," it's "throw when a missing provider is actually a bug you want surfaced, and default when the value is genuinely optional and the alternative is spurious test churn."
+
+**Q: You gave a column `flex: 1` inside a 100dvh flex container, and the page still scrolled. Why?**
+A: A flex item's `min-height` defaults to `auto`, which resolves to the content's min-content height, so `flex: 1` can grow the item but can't shrink it below its content. The column overflows the container instead of fitting. Every flex ancestor between the fixed-height shell and the content needs `min-height: 0` (`min-h-0`). It's the most common reason a "fill the remaining height" layout fails, and the fix is one declaration per level.
+
+**Q: What's the difference between `grid-template-rows: 1fr 1fr` and `minmax(0, 1fr) minmax(0, 1fr)`?**
+A: `1fr` is `minmax(auto, 1fr)`, so each row is at least as tall as its content's min-content size, and only the leftover space is shared by fraction. A row holding a chart that wants 260px is at least 260px, and the grid outgrows its container. `minmax(0, 1fr)` drops that minimum, so the rows split the container's height exactly and their content has to fit. You use it when the container's size is the constraint, and plain `1fr` when the content's is.
+
+**Q: Why not measure the available height in JavaScript and set it?**
+A: It renders twice (measure, then apply), it has to re-run on resize, on a banner being dismissed, and on fonts loading, and the first paint can be wrong. In CSS the browser resolves the same arithmetic during layout, before paint, in one pass. JS measuring is right when the answer depends on something CSS can't express, like "how many of these rows fit, so I can say '+3 more'". Here a wrapping flex column clips the rows that don't fit, whole, so CSS was enough.
+
+**Q: `100vh` or `100dvh` for a full-screen layout?**
+A: `dvh`. On mobile browsers `100vh` is the viewport height with the browser's toolbar *collapsed*, so with the toolbar showing, a `100vh` page is taller than the visible area and the bottom is hidden. `dvh` (dynamic viewport height) follows the toolbar as it shows and hides. `svh` and `lvh` are the fixed smallest and largest. In this app the fixed-height layout only applies on desktop-sized screens anyway (the `fit:` variant), so `dvh` mostly matters for a desktop browser window being resized.
+
+**Q: A dropdown inside a sticky sidebar opened behind the page content, despite `z-index: 30`. Why?**
+A: `position: sticky` always creates a stacking context, so the dropdown's `z-index` is compared only with things *inside* the sidebar. The sidebar itself, with no `z-index`, sits in the page's stacking order, and the page's cards come later in the DOM with `transform` animations (their own stacking contexts), so they paint over the whole sidebar and the dropdown with it. The fix is a `z-index` on the sidebar, the element that created the context, not a bigger one on the dropdown.
 
 ## Follow-ups they'll dig into
 

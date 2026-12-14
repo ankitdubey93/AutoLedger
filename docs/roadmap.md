@@ -1808,6 +1808,29 @@ A direct request: redesign the whole app to be airy and friendly, with vibrant c
 - Redesigned PDF output, and the printed invoice, quote and statement layouts, which keep their own template colours.
 - The mockup's brand in the sidebar: the top bar keeps it, because the setup wizard renders inside the top bar with no sidebar.
 
+## Dashboard redesign (2026-12-14, not a numbered phase)
+
+A direct request: the dashboard was cluttered, took about four screens of scrolling (4,027px at 1920×960), and left empty space on the right of wide screens; the collapsed sidebar was a full-height column of about twenty identical grey icons. Client only: no migration, no route, no server file, no new dependency.
+
+**What changed:**
+- **One screen, no scrolling**, on any desktop or laptop (≥1024px wide and ≥640px tall; a `fit:` variant in `index.css`). Below that it stacks and scrolls like any other page. A pure-CSS height chain: the shell is `h-dvh` on the dashboard only (`routes/useIsDashboard.ts`), `min-h-0` on each flex level, `minmax(0, …)` grid rows. A `short:` variant tightens padding and hides the footer on laptop-height windows.
+- **Full width.** The dashboard drops the `90rem` cap; every other page keeps it and is now centred (`mx-auto`), so leftover width is split evenly instead of piling up on the right.
+- **Content cut to the questions an owner asks**, the same core as Xero's 2025 homepage:
+  - four headline tiles: cash (the animated hero, now tile-sized), net income year to date with this month, owed to you, you owe, each with its overdue part
+  - revenue and expenses for six months, with net profit as a line (Recharts, filling its cell; labelled as revenue/expenses because `trend` is the ledger's accrual figures, not cash)
+  - **Needs attention**, most urgent first, each row a link to the filtered list: overdue invoices and expenses, expenses to approve, bills in the inbox, low stock, the next BAS (AU), expenses coming due, drafts, unfinished setup
+  - aging as two segmented bars, four health ratios plus stock value, and recent entries linking to each entry
+  - a "Books balanced" pill instead of two full-width banners
+- **Removed from the dashboard** (each still on its own page, linked from the panels): assets/liabilities/equity tiles and the accounting-equation bar, the fiscal-year and this-month cards, the inventory tiles, low-stock table and movements, the five action pills (all in the sidebar's New menu). Deleted as unused: `EquationBar`, `ProportionBar`, `home/BarChart`, `TrendChart`, `InboxSummaryCard`, `BusinessHealthTiles`, `SetupChecklist`, `InventoryOverview`; `NextBasBanner` became the `useNextBas` hook.
+- **Collapsed sidebar:** a round New button, then one coloured icon per section instead of one per page. A section opens its pages in a flyout beside the rail (the shared `Menu`, given `placement="right"`, `heading` and a `current` item flag); the section holding the current page is highlighted. The button reads "Expand sidebar" while collapsed.
+
+**Verified:** typecheck, lint, 776 client tests (the dashboard, navigation, sidebar and setup-row tests rewritten for the new layout). Against the dev stack with the demo company in Chromium: no page scroll at 1920×960, 1440×820 and 1366×650, light and dark, sidebar expanded and collapsed; stacking and scrolling at 390×844 and 1024×600; the rail's flyouts driven by mouse and keyboard (arrow keys, Escape back to the section button, links navigating). In one full-suite run four unrelated tests (`invoiceTemplate`, `products`) timed out while another project's test suite was loading the machine; they passed alone and in the next full run.
+
+**Deliberately not built:**
+- Opening a rail flyout on hover; it opens on click or keyboard, like every other menu here.
+- A "+N more" count when Needs attention or Recent activity has more rows than fit; rows that don't fit are hidden whole (Needs attention scrolls inside its card instead, so nothing urgent is ever hidden).
+- Cash in/out by month: the dashboard API has no cash movement series, so the chart shows revenue and expenses.
+
 ## Cross-cutting infrastructure
 
 **Audit trail & CDC (Phase 5) ✅ delivered — see [Phase 5, as delivered](#phase-5-as-delivered).** System-wide PostgreSQL triggers capturing `OLD` and `NEW` row states into a centralized, immutable `audit_logs` table as `JSONB`, alongside `org_id`, actor `user_id`, client IP, table name, operation, and timestamp — shared across every app. A trigger cannot see `req`, so the actor and IP reach it through `set_config('app.current_user_id'/'app.client_ip', ..., true)` set inside the same transaction and read back with `current_setting(..., true)`. This is distinct from `updated_at` timestamp triggers — write both, but do not confuse one for the other.

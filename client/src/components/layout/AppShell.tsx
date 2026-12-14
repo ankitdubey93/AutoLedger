@@ -4,6 +4,8 @@ import AppTopBar from './AppTopBar';
 import AppFooter from './AppFooter';
 import CommandPalette from './CommandPalette';
 import { ShellProvider } from './ShellContext';
+import { useIsDashboard } from '../../routes/useIsDashboard';
+import { cx } from '../../utils/cx';
 
 /**
  * The one shell every signed-in page renders inside (Phase 33). It replaces
@@ -16,10 +18,14 @@ import { ShellProvider } from './ShellContext';
  */
 export default function AppShell() {
   const { organization, orgVersion } = useOrg();
+  // The dashboard fits the viewport on a big enough screen (the `fit:` variant):
+  // the shell becomes exactly one screen tall and the page fills what is left
+  // under the top bar and above the footer.
+  const dashboard = useIsDashboard();
 
   return (
     <ShellProvider>
-      <div className="min-h-screen flex flex-col bg-[var(--bg)]">
+      <div className={cx('min-h-screen flex flex-col bg-[var(--bg)]', dashboard && 'fit:h-dvh fit:min-h-0 fit:overflow-hidden')}>
         <AppTopBar />
         {/*
           Keyed on the active organization: switching tenants remounts the whole
@@ -30,7 +36,8 @@ export default function AppShell() {
         <main key={`${organization?.id ?? 'none'}-${orgVersion}`} className="flex-1 min-h-0">
           <Outlet />
         </main>
-        <AppFooter />
+        {/* On a laptop-height screen the dashboard needs the footer's 3.5rem; Documents and Settings are in the sidebar too. */}
+        <AppFooter className={dashboard ? 'short:hidden' : undefined} />
         <CommandPalette />
       </div>
     </ShellProvider>

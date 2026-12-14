@@ -8,5 +8,5 @@ import { useCan } from '../../context/AuthContext';
 export default function Sidebar() {
   const can = useCan();
   const region = useRegion();
-  return <AppSidebar ariaLabel="AutoLedger" groups={visibleNavGroups(can, region)} header={<CreateMenu />} />;
+  return <AppSidebar ariaLabel="AutoLedger" groups={visibleNavGroups(can, region)} header={<CreateMenu />} railHeader={<CreateMenu compact />} />;
 }

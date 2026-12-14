@@ -26,11 +26,37 @@ const ITEMS = [
   { label: 'Account', to: '/accounts?new=1', permission: 'accounts.manage' },
 ];
 
-export default function CreateMenu() {
+/**
+ * `compact` is the collapsed sidebar's version: a round "+" that opens the same
+ * menu beside the rail instead of under a full-width pill.
+ */
+export default function CreateMenu({ compact = false }: { compact?: boolean }) {
   // Phase 38c — offer only what this member can create; a read-only role sees no "New" button at all.
   const can = useCan();
   const items = ITEMS.filter((item) => can(item.permission)).map(({ label, to }) => ({ label, to }));
   if (items.length === 0) return null;
+
+  if (compact) {
+    return (
+      <Menu
+        panelLabel="Create new"
+        heading="Create new"
+        placement="right"
+        items={items}
+        trigger={({ buttonProps }) => (
+          <button
+            {...buttonProps}
+            type="button"
+            aria-label="New"
+            title="New"
+            className="flex size-10 items-center justify-center rounded-full border-0 cursor-pointer bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors"
+          >
+            <Plus size={18} aria-hidden="true" />
+          </button>
+        )}
+      />
+    );
+  }
 
   return (
     <Menu

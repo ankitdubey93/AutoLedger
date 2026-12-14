@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, beforeEach } from 'vitest';
@@ -126,25 +126,45 @@ describe('AppSidebar', () => {
     expect(screen.getAllByRole('link', { name: 'Dashboard' })).toHaveLength(1);
   });
 
-  it('collapsing the rail keeps the same accessible link names and persists the choice', async () => {
+  it('collapsing the rail shows one button per section, and persists the choice', async () => {
     const user = userEvent.setup();
     const { unmount } = renderSidebar();
 
-    expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
-
     await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
 
-    // Still findable by the same accessible name — collapsing hides the
-    // label visually (sr-only), never from the accessibility tree.
-    expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
+    // One button per section, not one icon per page: the pages wait in a flyout.
+    expect(screen.getByRole('button', { name: 'Group one' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Group two' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Items' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
     expect(localStorage.getItem('autoledger.sidebarCollapsed')).toBe('1');
 
     unmount();
     renderSidebar();
-    // The persisted choice survives a fresh mount, and the link is still
-    // reachable by the same accessible name.
-    expect(localStorage.getItem('autoledger.sidebarCollapsed')).toBe('1');
-    expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
+    // The persisted choice survives a fresh mount.
+    expect(screen.getByRole('button', { name: 'Group one' })).toBeInTheDocument();
+  });
+
+  it("a collapsed section opens its pages in a flyout, marking the current page, and Escape closes it", async () => {
+    localStorage.setItem('autoledger.sidebarCollapsed', '1');
+    const user = userEvent.setup();
+    renderSidebar('/app/test/items');
+
+    const section = screen.getByRole('button', { name: 'Group one' });
+    // The section holding the current page is highlighted on the rail.
+    expect(section).toHaveAttribute('data-active', 'true');
+    expect(screen.getByRole('button', { name: 'Group two' })).not.toHaveAttribute('data-active');
+
+    await user.click(section);
+    const menu = screen.getByRole('menu', { name: 'Group one' });
+    expect(within(menu).getByRole('menuitem', { name: 'Dashboard' })).toHaveAttribute('href', '/app/test');
+    const items = within(menu).getByRole('menuitem', { name: 'Items' });
+    expect(items).toHaveAttribute('href', '/app/test/items');
+    expect(items).toHaveAttribute('aria-current', 'page');
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('menu', { name: 'Group one' })).not.toBeInTheDocument();
+    expect(section).toHaveFocus();
   });
 
   it('Escape closes the mobile drawer', async () => {

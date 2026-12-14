@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../context/AuthContext';
@@ -8,12 +8,12 @@ import type { BusinessSnapshot, DashboardSummary } from '../services/fetchServic
 import { permissionsFor } from './helpers/permissions';
 
 /**
- * The Accounting dashboard. `DashboardPage` only depends on `OrgContext` (for
- * the organization name) and `fetchServices` directly — not
- * `LedgerSettingsContext` — so it renders under a lighter provider tree than
- * the onboarding gate needs. It does need a `MemoryRouter`, though: its
- * position tiles are now `<Link>`s (`MetricTile`), which read router context
- * that has no default value.
+ * The one-screen dashboard. `DashboardPage` depends on `OrgContext` (for the
+ * organization name) and `fetchServices` directly; `LedgerSettingsContext` is
+ * absent, so `useRegion()` reads GENERIC and the BAS row never appears. It
+ * needs a `MemoryRouter`: every tile, panel link and attention row is a
+ * `<Link>`. Recharts draws nothing in jsdom (no size), so the chart and the
+ * aging bars are checked through their visually hidden tables.
  */
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -176,123 +176,154 @@ function renderDashboard() {
   );
 }
 
-describe('DashboardPage', () => {
-  it('formats a position tile in major units', async () => {
-    mockRoutes(baseDashboard({ position: { ...baseDashboard().position, assetsCents: 100000 } }));
+function reviewQueue(totalCount: number) {
+  return jsonResponse(200, { success: true, count: 0, totalCount, currentPage: 1, totalPages: 1, entries: [] });
+}
+
+function money(receivable: Partial<DashboardSummary['receivables']>, payable: Partial<DashboardSummary['payables']> = {}) {
+  const base = baseDashboard();
+  return { receivables: { ...base.receivables, ...receivable }, payables: { ...base.payables, ...payable } };
+}
+
+describe('DashboardPage — headline figures', () => {
+  it('shows cash, net income, owed to you and you owe in major units, each linking to its detail', async () => {
+    mockRoutes(
+      baseDashboard({
+        position: { ...baseDashboard().position, cashCents: 1_500_000 },
+        performance: {
+          yearToDate: { revenueCents: 300_000, expenseCents: 220_000, netIncomeCents: 80_000 },
+          currentMonth: { revenueCents: 0, expenseCents: 0, netIncomeCents: 12_345 },
+        },
+        ...money({ outstandingCents: 150_000, overdueCents: 50_000 }, { outstandingCents: 60_000, overdueCents: 0 }),
+      }),
+    );
     renderDashboard();
 
-    expect(await screen.findByText('1,000.00')).toBeInTheDocument();
+    const cash = await screen.findByRole('link', { name: /cash in the bank/i });
+    expect(cash).toHaveTextContent('15,000.00');
+    expect(cash).toHaveAttribute('href', '/trial-balance?type=Asset');
+
+    const net = screen.getByRole('link', { name: /net income, year to date/i });
+    expect(net).toHaveTextContent('800.00');
+    expect(net).toHaveTextContent('This month 123.45');
+    expect(net).toHaveAttribute('href', '/reports/profit-and-loss');
+
+    const owed = screen.getByRole('link', { name: /owed to you/i });
+    expect(owed).toHaveTextContent('1,500.00');
+    expect(owed).toHaveTextContent('500.00 overdue');
+    expect(owed).toHaveAttribute('href', '/invoices?status=ISSUED&settlement=OUTSTANDING');
+
+    const owe = screen.getByRole('link', { name: /you owe/i });
+    expect(owe).toHaveTextContent('600.00');
+    expect(owe).toHaveTextContent('Nothing overdue');
   });
 
   it('renders a placeholder and caption when no cash account is configured', async () => {
     mockRoutes(baseDashboard());
     renderDashboard();
 
-    await screen.findByText(/this fiscal year/i);
-    expect(screen.getByText('—')).toBeInTheDocument();
-    expect(screen.getByText(/no cash account configured/i)).toBeInTheDocument();
-  });
-
-  it('shows an unbalanced warning when integrity.isBalanced is false', async () => {
-    mockRoutes(
-      baseDashboard({ integrity: { totalDebitCents: 500, totalCreditCents: 400, isBalanced: false } }),
-    );
-    renderDashboard();
-
-    const banner = await screen.findByRole('status');
-    expect(banner).toHaveTextContent(/not balanced/i);
-  });
-
-  it('renders exactly 6 bar groups for a 6-point trend', async () => {
-    mockRoutes(baseDashboard());
-    const { container } = renderDashboard();
-
-    await screen.findByText(/this fiscal year/i);
-    // Two value bars (revenue + expense) per month, six months.
-    // `[data-bar]` excludes the six transparent hover hit areas, which are
-    // interaction surface, not data.
-    expect(container.querySelectorAll('svg rect[data-bar]')).toHaveLength(12);
-    expect(container.querySelectorAll('svg rect[data-hit]')).toHaveLength(6);
-  });
-
-  it('renders the AR/AP panels with formatted totals', async () => {
-    mockRoutes(
-      baseDashboard({
-        receivables: {
-          outstandingCents: 150000,
-          overdueCents: 50000,
-          draftCount: 0,
-          draftCents: 0,
-          buckets: emptyBuckets(),
-        },
-        payables: {
-          outstandingCents: 60000,
-          overdueCents: 10000,
-          draftCount: 0,
-          draftCents: 0,
-          awaitingReviewCount: 2,
-          awaitingReviewCents: 12000,
-          buckets: emptyBuckets(),
-        },
-      }),
-    );
-    renderDashboard();
-
-    await screen.findByText('Invoices owed to you');
-    expect(screen.getByText('1,500.00')).toBeInTheDocument();
-    expect(screen.getByText('Expenses you need to pay')).toBeInTheDocument();
-    expect(screen.getByText('600.00')).toBeInTheDocument();
-    expect(screen.getByText('To review')).toBeInTheDocument();
-    expect(screen.getByText('120.00')).toBeInTheDocument();
-  });
-
-  it('the Overdue figure links into the invoices register filtered to overdue', async () => {
-    mockRoutes(
-      baseDashboard({
-        receivables: {
-          outstandingCents: 50000,
-          overdueCents: 50000,
-          draftCount: 0,
-          draftCents: 0,
-          buckets: emptyBuckets(),
-        },
-      }),
-    );
-    renderDashboard();
-
-    await screen.findByText('Invoices owed to you');
-    const overdueLink = screen.getAllByRole('link', { name: 'Overdue' })[0];
-    expect(overdueLink).toHaveAttribute('href', expect.stringContaining('/invoices?status=ISSUED&settlement=OVERDUE'));
+    const cash = await screen.findByRole('link', { name: /cash in the bank/i });
+    expect(cash).toHaveTextContent('—');
+    expect(cash).toHaveTextContent(/no cash account configured/i);
+    expect(cash).toHaveAttribute('href', '/settings/general');
   });
 });
 
-/**
- * Phase 33: the dashboard is the product's one home, so it also shows the
- * bill inbox and inventory, which used to have dashboards of their own.
- */
-describe('DashboardPage — one home for the whole product', () => {
-  function reviewQueue(totalCount: number) {
-    return jsonResponse(200, { success: true, count: 0, totalCount, currentPage: 1, totalPages: 1, entries: [] });
-  }
-
-  it('invites setting up inventory when it is not configured, and counts bills waiting for review', async () => {
-    mockRoutes(baseDashboard(), (url) => {
-      if (url.includes('/api/v1/inventory/settings')) {
-        return jsonResponse(200, { success: true, settings: { configured: false, industryProfile: null, suggestedProfile: 'RETAIL' } });
-      }
-      if (url.includes('/review-queue')) return reviewQueue(3);
-      return undefined;
-    });
+describe('DashboardPage — books status', () => {
+  it('says the books balance when they do', async () => {
+    mockRoutes(baseDashboard());
     renderDashboard();
 
-    expect(await screen.findByText('Keep stock? Set up inventory')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Set up inventory' })).toHaveAttribute('href', '/inventory/setup');
-    expect(await screen.findByText('3 captured bills are waiting for review.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/inbox/review');
+    expect(await screen.findByRole('status')).toHaveTextContent('Books balanced');
   });
 
-  it('shows stock value and low stock once inventory is configured', async () => {
+  it('shows how far out the books are when debits and credits differ', async () => {
+    mockRoutes(baseDashboard({ integrity: { totalDebitCents: 500, totalCreditCents: 400, isBalanced: false } }));
+    renderDashboard();
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/not balanced — out by 1\.00/i);
+  });
+
+  it('warns when the balance sheet equation does not hold', async () => {
+    mockRoutes(baseDashboard({ position: { ...baseDashboard().position, equationHolds: false } }));
+    renderDashboard();
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/balance sheet does not balance/i);
+  });
+});
+
+describe('DashboardPage — trend and aging', () => {
+  it('carries all six months of revenue, expenses and net profit', async () => {
+    const trend = baseDashboard().trend.map((point, i) => ({ ...point, revenueCents: (i + 1) * 10_000, expenseCents: 5_000 }));
+    mockRoutes(baseDashboard({ trend }));
+    renderDashboard();
+
+    const table = await screen.findByRole('table', { name: 'Revenue and expenses for the last 6 months' });
+    const rows = within(table).getAllByRole('row');
+    expect(rows).toHaveLength(7); // header + six months
+    expect(rows[1]).toHaveTextContent(/Jan\s*100\.00\s*50\.00\s*50\.00/);
+    expect(rows[6]).toHaveTextContent(/Jun\s*600\.00\s*50\.00\s*550\.00/);
+  });
+
+  it('shows receivables and payables by age, with the overdue share', async () => {
+    const receivableBuckets = emptyBuckets().map((b) => (b.bucket === 'D31_60' ? { ...b, amountCents: 40_000 } : b));
+    const payableBuckets = emptyBuckets().map((b) => (b.bucket === 'CURRENT' ? { ...b, amountCents: 9_000 } : b));
+    mockRoutes(
+      baseDashboard(
+        money(
+          { outstandingCents: 40_000, overdueCents: 40_000, buckets: receivableBuckets },
+          { outstandingCents: 9_000, buckets: payableBuckets },
+        ),
+      ),
+    );
+    renderDashboard();
+
+    const panel = await screen.findByRole('region', { name: 'Aging' });
+    expect(panel).toHaveTextContent('400.00 overdue');
+    const table = within(panel).getByRole('table', { name: 'Receivables and payables by age' });
+    const rows = within(table).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent(/Current\s*0\.00\s*90\.00/);
+    expect(rows[3]).toHaveTextContent(/31–60 days\s*400\.00\s*0\.00/);
+  });
+});
+
+describe('DashboardPage — needs attention', () => {
+  it('lists what to act on, most urgent first, each linking to its filtered list', async () => {
+    mockRoutes(
+      baseDashboard(
+        money(
+          { outstandingCents: 50_000, overdueCents: 50_000, draftCount: 1 },
+          { outstandingCents: 30_000, overdueCents: 10_000, awaitingReviewCount: 2, awaitingReviewCents: 12_000 },
+        ),
+      ),
+    );
+    renderDashboard();
+
+    const panel = await screen.findByRole('region', { name: 'Needs attention' });
+    const links = within(panel).getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/invoices?status=ISSUED&settlement=OVERDUE',
+      '/expenses?status=POSTED&settlement=OVERDUE',
+      '/expenses?status=AWAITING_APPROVAL',
+      '/expenses?status=POSTED&settlement=OUTSTANDING',
+      '/invoices?status=DRAFT',
+    ]);
+    expect(links[0]).toHaveTextContent('Overdue invoices500.00 USD');
+    expect(links[2]).toHaveTextContent('2 expenses · 120.00 USD');
+    expect(links[3]).toHaveTextContent('Expenses coming due200.00 USD');
+  });
+
+  it('says everything is caught up when nothing needs doing', async () => {
+    mockRoutes(baseDashboard());
+    renderDashboard();
+
+    const panel = await screen.findByRole('region', { name: 'Needs attention' });
+    expect(panel).toHaveTextContent("You're all caught up");
+  });
+
+  it('adds bills waiting in the inbox, low stock and unfinished setup', async () => {
     mockRoutes(baseDashboard(), (url) => {
+      if (url.includes('/review-queue')) return reviewQueue(3);
       if (url.includes('/api/v1/inventory/settings')) {
         return jsonResponse(200, { success: true, settings: { configured: true, industryProfile: 'RETAIL', suggestedProfile: 'RETAIL' } });
       }
@@ -302,31 +333,64 @@ describe('DashboardPage — one home for the whole product', () => {
           summary: { activeItemCount: 4, totalValueCents: 250_000, lowStockItemCount: 1, expiringLotCount: 0, locationCount: 2 },
         });
       }
-      if (url.includes('/api/v1/inventory/items')) return jsonResponse(200, { success: true, count: 0, items: [] });
-      if (url.includes('/api/v1/inventory/movements')) return jsonResponse(200, { success: true, count: 0, movements: [] });
-      if (url.includes('/review-queue')) return reviewQueue(0);
+      if (url.includes('/onboarding')) {
+        return jsonResponse(200, {
+          success: true,
+          count: 2,
+          items: [
+            { module: 'ledger-core', status: 'COMPLETED' },
+            { module: 'stock', status: 'IN_PROGRESS' },
+          ],
+        });
+      }
       return undefined;
     });
     renderDashboard();
 
-    expect(await screen.findByText('Stock value')).toBeInTheDocument();
-    expect(screen.getByText('Active items')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Stock on hand' })).toHaveAttribute('href', '/inventory/items');
-    expect(screen.queryByText('Keep stock? Set up inventory')).not.toBeInTheDocument();
-    expect(await screen.findByText(/Nothing waiting for review/)).toBeInTheDocument();
+    const panel = await screen.findByRole('region', { name: 'Needs attention' });
+    expect(await within(panel).findByRole('link', { name: /bills to review in the inbox/i })).toHaveAttribute('href', '/inbox/review');
+    expect(within(panel).getByRole('link', { name: /bills to review/i })).toHaveTextContent('3 bills');
+    expect(await within(panel).findByRole('link', { name: /low stock/i })).toHaveAttribute('href', '/inventory/items');
+    expect(await within(panel).findByRole('link', { name: /set up inventory/i })).toHaveAttribute('href', '/inventory/setup');
+    expect(within(panel).queryByText(/accounting setup/i)).not.toBeInTheDocument();
+    // Stock value joins business health once inventory is set up.
+    expect(await screen.findByText('2,500.00 USD')).toBeInTheDocument();
+  });
+
+  it('shows no inventory figures when inventory is not set up', async () => {
+    mockRoutes(baseDashboard(), (url) => {
+      if (url.includes('/api/v1/inventory/settings')) {
+        return jsonResponse(200, { success: true, settings: { configured: false, industryProfile: null, suggestedProfile: 'RETAIL' } });
+      }
+      return undefined;
+    });
+    renderDashboard();
+
+    await screen.findByText('5.83×');
+    expect(screen.queryByText('Stock value')).not.toBeInTheDocument();
+    expect(screen.queryByText('Low stock')).not.toBeInTheDocument();
   });
 });
 
 describe('DashboardPage — business health', () => {
-  it('shows business health tiles', async () => {
+  it('shows the snapshot ratios and links to the full snapshot', async () => {
     mockRoutes(baseDashboard());
     renderDashboard();
 
-    expect(await screen.findByText('Business health')).toBeInTheDocument();
-    expect(screen.getByText('5.83×')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /View business snapshot/ })).toHaveAttribute(
-      'href',
-      '/reports/business-snapshot',
+    const panel = await screen.findByRole('region', { name: 'Business health' });
+    expect(await within(panel).findByText('5.83×')).toBeInTheDocument();
+    expect(within(panel).getByText('60.00%')).toBeInTheDocument();
+    expect(within(panel).getByText('5,800.00')).toBeInTheDocument();
+    expect(within(panel).getByRole('link', { name: /snapshot/i })).toHaveAttribute('href', '/reports/business-snapshot');
+  });
+
+  it('says so, and keeps the rest of the dashboard, when the snapshot fails', async () => {
+    mockRoutes(baseDashboard(), (url) =>
+      url.includes('/business-snapshot') ? jsonResponse(500, { success: false, error: 'boom' }) : undefined,
     );
+    renderDashboard();
+
+    expect(await screen.findByText('Business health is unavailable right now.')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Needs attention' })).toBeInTheDocument();
   });
 });

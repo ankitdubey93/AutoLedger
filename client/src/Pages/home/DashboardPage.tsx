@@ -1,54 +1,38 @@
-import NextBasBanner from '../bas/NextBasBanner';
-import { useRegion } from '../../context/LedgerSettingsContext';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  BookPlus,
-  CreditCard,
-  FilePlus2,
-  LayoutDashboard,
-  PiggyBank,
-  ReceiptText,
-  TrendingDown,
-  TrendingUp,
-  Upload,
-  Wallet,
-  Inbox,
-} from 'lucide-react';
+import { CheckCircle2, CircleAlert, CreditCard, HandCoins, LayoutDashboard, TrendingDown, TrendingUp } from 'lucide-react';
 import { useOrg } from '../../context/OrgContext';
+import { useRegion } from '../../context/LedgerSettingsContext';
 import { visibleNavGroups } from '../../components/layout/nav';
 import { getLedgerDashboard, type DashboardSummary } from '../../services/fetchServices';
 import { formatCents } from '../../utils/money';
-import TrendChart from '../../components/TrendChart';
-import InventoryOverview from '../inventory/InventoryOverview';
-import InboxSummaryCard from './InboxSummaryCard';
-import SetupChecklist from './SetupChecklist';
-import BusinessHealthTiles from './BusinessHealthTiles';
-import MetricTile from '../../components/ui/MetricTile';
-import EquationBar from './EquationBar';
-import ProportionBar from './ProportionBar';
-import BarChart from './BarChart';
 import PageHeader from '../../components/ui/PageHeader';
-import Alert from '../../components/ui/Alert';
-import CountUp from '../../components/ui/CountUp';
-import FluidBackdrop from '../../components/ui/FluidBackdrop';
-import { formatDate } from '../../utils/date';
+import RevenueExpenseChart from '../../components/charts/RevenueExpenseChart';
+import AttentionList, { buildAttentionRows } from './AttentionList';
+import { AgingSummary, CashTile, HealthSummary, KpiTile, Panel, RecentActivity } from './DashboardPanels';
+import { useDashboardExtras } from './useDashboardExtras';
+import { useNextBas } from '../bas/useNextBas';
 
 /**
- * Accounting's home page. Every figure is aggregated from raw `ledger_lines`
- * on each request — the same "no summary table" rule `TrialBalancePage`
- * states for its own report.
+ * The product's home page: one screen, no scrolling, on any desktop or laptop
+ * (the `fit:` variant, ≥64rem wide and ≥40rem tall). Below that it stacks and
+ * scrolls like any other page.
  *
- * The four position tiles are links into the trial balance filtered by
- * account type (`TrialBalancePage`'s `?type=`) — the only real drilldown
- * destination that exists today. A per-account ledger detail page would be
- * the ideal target and does not exist; that is a separate future plan, not
- * Phase 4 either.
+ * It answers three questions and nothing else, the same core a small-business
+ * owner gets from Xero's homepage:
+ *   1. Where do I stand? — four headline tiles: cash, net income, owed to you,
+ *      you owe.
+ *   2. How is it trending? — revenue and expenses for six months; receivables
+ *      and payables by age; four health ratios.
+ *   3. What do I do next? — "Needs attention", most urgent first, each row a
+ *      link to the filtered list where it gets done.
+ *
+ * Everything that used to sit below the fold (assets/liabilities/equity, the
+ * accounting equation, inventory movements, the "debits equal credits"
+ * banner) lives on its own report page; the panels link there. Every figure is
+ * still aggregated from raw `ledger_lines` on each request — the same "no
+ * summary table" rule `TrialBalancePage` states for its own report.
  */
-
-function entryTotalCents(lines: { debitCents: number }[]): number {
-  return lines.reduce((sum, line) => sum + line.debitCents, 0);
-}
 
 /**
  * Phase 38c — the home page for a member whose role does not include
@@ -93,16 +77,26 @@ export default function DashboardPage() {
   return can('reports.view') ? <FullDashboard /> : <RoleHome />;
 }
 
-function NetIncome({ label, cents }: { label: string; cents: number }) {
-  const Icon = cents < 0 ? TrendingDown : TrendingUp;
-  return (
-    <div>
-      <span className="text-sm">{label}</span>
-      <span className="flex items-center gap-1.5 text-xl font-bold tabular-nums">
-        <Icon size={18} aria-hidden="true" />
-        {formatCents(cents)}
+/**
+ * One small pill instead of two full-width banners: the books balance (debits
+ * equal credits, and assets equal liabilities plus equity) or they do not.
+ */
+function BooksStatus({ dashboard }: { dashboard: DashboardSummary }) {
+  const { integrity, position } = dashboard;
+  if (integrity.isBalanced && position.equationHolds) {
+    return (
+      <span role="status" className="status-pill status-pill--good">
+        <CheckCircle2 size={14} aria-hidden="true" /> Books balanced
       </span>
-    </div>
+    );
+  }
+  const message = !integrity.isBalanced
+    ? `Books are not balanced — out by ${formatCents(Math.abs(integrity.totalDebitCents - integrity.totalCreditCents))}`
+    : 'Balance sheet does not balance — run the integrity check';
+  return (
+    <span role="status" className="status-pill status-pill--danger">
+      <CircleAlert size={14} aria-hidden="true" /> {message}
+    </span>
   );
 }
 
@@ -111,6 +105,8 @@ function FullDashboard() {
   const currency = organization?.baseCurrency ?? '';
   const [dashboard, setDashboard] = useState<DashboardSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const extras = useDashboardExtras();
+  const nextBas = useNextBas();
 
   useEffect(() => {
     let ignore = false;
@@ -144,331 +140,111 @@ function FullDashboard() {
     );
   }
 
-  const { position, performance, activity, integrity, trend, fiscalYear, receivables, payables } = dashboard;
-
-  // What needs doing, most urgent first. Only money that is really late is crimson.
-  const payablesNotOverdueCents = payables.outstandingCents - payables.overdueCents;
-  const attention: Array<{ tone: 'danger' | 'warn'; title: string; body: string; action: { label: string; to: string } }> = [];
-  if (receivables.overdueCents > 0) {
-    attention.push({
-      tone: 'danger',
-      title: 'Invoices are overdue',
-      body: `${formatCents(receivables.overdueCents)} ${currency} is late`,
-      action: { label: 'Review invoices', to: '/invoices?status=ISSUED&settlement=OVERDUE' },
-    });
-  }
-  if (payables.overdueCents > 0) {
-    attention.push({
-      tone: 'danger',
-      title: 'Expenses are overdue',
-      body: `${formatCents(payables.overdueCents)} ${currency} is late`,
-      action: { label: 'Review expenses', to: '/expenses?status=POSTED&settlement=OVERDUE' },
-    });
-  }
-  if (payables.awaitingReviewCents > 0) {
-    attention.push({
-      tone: 'warn',
-      title: 'Expenses need your review',
-      body: `${formatCents(payables.awaitingReviewCents)} ${currency} is not approved yet`,
-      action: { label: 'See expenses', to: '/expenses?status=AWAITING_APPROVAL' },
-    });
-  }
-  if (payablesNotOverdueCents > 0) {
-    attention.push({
-      tone: 'warn',
-      title: 'Expenses waiting to be paid',
-      body: `${formatCents(payablesNotOverdueCents)} ${currency} coming up, none of it late`,
-      action: { label: 'See expenses', to: '/expenses?status=POSTED&settlement=OUTSTANDING' },
-    });
-  }
+  const { position, performance, activity, trend, fiscalYear, receivables, payables } = dashboard;
+  const attention = buildAttentionRows({
+    receivables,
+    payables,
+    currency,
+    inboxWaiting: extras.inboxWaiting,
+    stock: extras.stock,
+    setup: extras.setup,
+    nextBas,
+  });
+  const netYtd = performance.yearToDate.netIncomeCents;
+  const trendRevenue = trend.reduce((sum, point) => sum + point.revenueCents, 0);
+  const trendExpenses = trend.reduce((sum, point) => sum + point.expenseCents, 0);
 
   return (
-    <section className="stagger flex flex-col gap-7">
-      <NextBasBanner />
-      <PageHeader
-        as="h2"
-        title={organization?.name ?? 'Dashboard'}
-        subtitle={fiscalYear.label}
-        actions={
-          <>
-            <Link to="/invoices/new" className="action-pill action-pill--primary">
-              <FilePlus2 size={16} aria-hidden="true" /> New invoice
-            </Link>
-            <Link to="/expenses/new" className="action-pill">
-              <ReceiptText size={16} aria-hidden="true" /> New expense
-            </Link>
-            <Link to="/journals/new" className="action-pill">
-              <BookPlus size={16} aria-hidden="true" /> New journal entry
-            </Link>
-            <Link to="/bank/import" className="action-pill">
-              <Upload size={16} aria-hidden="true" /> Import bank statement
-            </Link>
-            <Link to="/inbox" className="action-pill">
-              <Inbox size={16} aria-hidden="true" /> Upload a bill
-            </Link>
-          </>
-        }
-      />
-
-      <SetupChecklist />
-
-      {!position.equationHolds && (
-        <p className="status status--bad">
-          Your balance sheet does not balance: assets differ from liabilities plus equity. Run the integrity check or contact support.
-        </p>
-      )}
-
-      {attention.length > 0 && (
-        <div aria-label="Needs your attention" role="group" className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {attention.map((item) => (
-            <Alert key={item.title} tone={item.tone} title={item.title} action={item.action}>
-              {item.body}
-            </Alert>
-          ))}
+    <section className="flex flex-col gap-4 short:gap-3 fit:flex-1 fit:min-h-0">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex items-baseline gap-3 min-w-0">
+          <h2 className="m-0 font-[family-name:var(--font-display)] text-[clamp(1.375rem,2vw,1.75rem)] font-bold tracking-tight truncate">
+            {organization?.name ?? 'Dashboard'}
+          </h2>
+          <span className="text-sm text-[var(--muted)] whitespace-nowrap">{fiscalYear.label}</span>
         </div>
-      )}
+        <BooksStatus dashboard={dashboard} />
+      </header>
 
-      <Link
-        to={position.cashCents === null ? '/settings/general' : '/trial-balance?type=Asset'}
-        className="fluid-hero rounded-[2rem] p-8 md:p-9 no-underline flex flex-col justify-between gap-10 min-h-[17.5rem]"
-        style={{ color: '#ffffff' }}
-      >
-        <FluidBackdrop />
-        <div>
-          <p className="m-0 font-semibold">Cash in the bank</p>
-          <p className="display-figure m-0 mt-2 text-[clamp(2.5rem,6vw,4.5rem)]">
-            {position.cashCents === null ? (
-              '—'
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 short:gap-3">
+        <CashTile cashCents={position.cashCents} currency={currency} asOf={dashboard.asOf} />
+        <KpiTile
+          label="Net income, year to date"
+          icon={netYtd < 0 ? TrendingDown : TrendingUp}
+          tone={netYtd < 0 ? 'tone-bad' : 'tone-good'}
+          value={formatCents(netYtd)}
+          detail={`This month ${formatCents(performance.currentMonth.netIncomeCents)}`}
+          to="/reports/profit-and-loss"
+        />
+        <KpiTile
+          label="Owed to you"
+          icon={HandCoins}
+          tone="tone-accent"
+          value={formatCents(receivables.outstandingCents)}
+          detail={
+            receivables.overdueCents > 0 ? (
+              <span className="text-[var(--bad)] font-semibold">{formatCents(receivables.overdueCents)} overdue</span>
             ) : (
-              <>
-                <CountUp cents={position.cashCents} /> <span className="font-sans text-base font-semibold opacity-80">{currency}</span>
-              </>
-            )}
-          </p>
-          {position.cashCents === null && <p className="m-0 mt-2 text-sm">No cash account configured — set one in Settings.</p>}
-        </div>
-        <div className="flex flex-wrap gap-x-10 gap-y-2 pb-5">
-          <NetIncome label="Net income, year to date" cents={performance.yearToDate.netIncomeCents} />
-          <NetIncome label="Net income, month to date" cents={performance.currentMonth.netIncomeCents} />
-        </div>
-      </Link>
-
-      <div className="grid grid-cols-1 sm:grid-cols-3">
-        <MetricTile label="Assets" valueCents={position.assetsCents} currency="" icon={Wallet} tone="accent" to="/trial-balance?type=Asset" hint={null} />
-        <MetricTile label="Liabilities" valueCents={position.liabilitiesCents} currency="" icon={CreditCard} tone="coral" to="/trial-balance?type=Liability" hint={null} />
-        <MetricTile label="Equity" valueCents={position.equityCents} currency="" icon={PiggyBank} tone="violet" to="/trial-balance?type=Equity" hint={null} />
-      </div>
-
-      <BusinessHealthTiles />
-
-      <div className="card">
-        <h3 className="text-[1.1875rem] font-semibold m-0 mb-4">Accounting equation</h3>
-        <EquationBar
-          assetsCents={position.assetsCents}
-          liabilitiesCents={position.liabilitiesCents}
-          equityCents={position.equityCents}
-          currentEarningsCents={position.currentEarningsCents}
-          currency={currency}
-          holds={position.equationHolds}
+              'Nothing overdue'
+            )
+          }
+          to="/invoices?status=ISSUED&settlement=OUTSTANDING"
+        />
+        <KpiTile
+          label="You owe"
+          icon={CreditCard}
+          tone="tone-coral"
+          value={formatCents(payables.outstandingCents)}
+          detail={
+            payables.overdueCents > 0 ? (
+              <span className="text-[var(--bad)] font-semibold">{formatCents(payables.overdueCents)} overdue</span>
+            ) : (
+              'Nothing overdue'
+            )
+          }
+          to="/expenses?status=POSTED&settlement=OUTSTANDING"
         />
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2">
-        <div className="card">
-          <h3 className="text-[1.1875rem] font-semibold m-0 mb-4">This fiscal year</h3>
-          <dl className="flex flex-col gap-2">
-            <div className="flex justify-between gap-4">
-              <dt className="text-[var(--muted)]">Revenue</dt>
-              <dd className="m-0 tabular-nums whitespace-nowrap">{formatCents(performance.yearToDate.revenueCents)}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-[var(--muted)]">Expenses</dt>
-              <dd className="m-0 tabular-nums whitespace-nowrap">{formatCents(performance.yearToDate.expenseCents)}</dd>
-            </div>
-          </dl>
-          <div className="mt-5">
-            <ProportionBar
-              segments={[
-                { label: 'Revenue', valueCents: performance.yearToDate.revenueCents, color: 'var(--good-bright)' },
-                { label: 'Expenses', valueCents: performance.yearToDate.expenseCents, color: 'var(--coral)' },
-              ]}
-              currency={currency}
-            />
-          </div>
-        </div>
-        <div className="card">
-          <h3 className="text-[1.1875rem] font-semibold m-0 mb-4">This month</h3>
-          <dl className="flex flex-col gap-2">
-            <div className="flex justify-between gap-4">
-              <dt className="text-[var(--muted)]">Revenue</dt>
-              <dd className="m-0 tabular-nums whitespace-nowrap">{formatCents(performance.currentMonth.revenueCents)}</dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-[var(--muted)]">Expenses</dt>
-              <dd className="m-0 tabular-nums whitespace-nowrap">{formatCents(performance.currentMonth.expenseCents)}</dd>
-            </div>
-          </dl>
-          <div className="mt-5">
-            <ProportionBar
-              segments={[
-                { label: 'Revenue', valueCents: performance.currentMonth.revenueCents, color: 'var(--good-bright)' },
-                { label: 'Expenses', valueCents: performance.currentMonth.expenseCents, color: 'var(--coral)' },
-              ]}
-              currency={currency}
-            />
-          </div>
-        </div>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 fit:flex-1 fit:min-h-0 fit:grid-rows-[minmax(0,1.25fr)_minmax(0,1fr)] short:grid-rows-[minmax(0,1fr)_minmax(0,1fr)] short:gap-3">
+        <Panel
+          title="Revenue & expenses, last 6 months"
+          className="lg:col-span-8"
+          aside={
+            // The legend doubles as the six-month totals.
+            <span className="ml-auto hidden sm:flex items-center gap-4 min-w-0 overflow-hidden text-xs text-[var(--muted)] tabular-nums whitespace-nowrap">
+              <span className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="size-2.5 rounded-sm bg-[var(--good-bright)]" /> Revenue<span className="hidden 2xl:inline"> {formatCents(trendRevenue)}</span>
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="size-2.5 rounded-sm bg-[var(--coral)]" /> Expenses<span className="hidden 2xl:inline"> {formatCents(trendExpenses)}</span>
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="w-3 h-0.5 rounded-full bg-[var(--accent)]" /> Net<span className="hidden 2xl:inline"> {formatCents(trendRevenue - trendExpenses)}</span>
+              </span>
+            </span>
+          }
+          link={{ label: 'P&L', to: '/reports/profit-and-loss' }}
+        >
+          <RevenueExpenseChart points={trend} />
+        </Panel>
+
+        <Panel title="Needs attention" className="lg:col-span-4">
+          <AttentionList rows={attention} />
+        </Panel>
+
+        <Panel title="Aging" className="lg:col-span-4" link={{ label: 'Aged receivables', to: '/reports/aged-receivables' }}>
+          <AgingSummary receivables={receivables.buckets} payables={payables.buckets} />
+        </Panel>
+
+        <Panel title="Business health" className="lg:col-span-4" link={{ label: 'Snapshot', to: '/reports/business-snapshot' }}>
+          <HealthSummary snapshot={extras.snapshot} failed={extras.snapshotFailed} stock={extras.stock} currency={currency} />
+        </Panel>
+
+        <Panel title="Recent activity" className="lg:col-span-4" link={{ label: 'General journal', to: '/reports/general-journal' }}>
+          <RecentActivity entries={activity.recentEntries} />
+        </Panel>
       </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2">
-        <div className="card">
-          <h3 className="text-[1.1875rem] font-semibold m-0 mb-1">Invoices owed to you</h3>
-          <p className="display-figure text-[1.875rem] m-0 mt-3">
-            {formatCents(receivables.outstandingCents)}{' '}
-            <span className="text-xs font-normal text-[var(--muted)]">{currency}</span>
-          </p>
-          <dl className="flex flex-col gap-2 mt-4">
-            <div className="flex justify-between gap-4">
-              <dt className="text-[var(--muted)]">
-                <Link to="/invoices?status=ISSUED&settlement=OUTSTANDING">Awaiting payment</Link>
-              </dt>
-              <dd className="m-0 tabular-nums whitespace-nowrap">
-                {formatCents(receivables.outstandingCents - receivables.overdueCents)}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-[var(--muted)]">
-                <Link to="/invoices?status=ISSUED&settlement=OVERDUE">Overdue</Link>
-              </dt>
-              <dd className="m-0 tabular-nums whitespace-nowrap" style={{ color: receivables.overdueCents > 0 ? 'var(--bad)' : undefined }}>
-                {formatCents(receivables.overdueCents)}
-              </dd>
-            </div>
-          </dl>
-          {receivables.draftCount > 0 && (
-            <p className="text-xs text-[var(--muted)] m-0 mt-2">
-              <Link to="/invoices?status=DRAFT">
-                {receivables.draftCount} draft {receivables.draftCount === 1 ? 'invoice' : 'invoices'}
-              </Link>
-            </p>
-          )}
-          <div className="mt-3">
-            <BarChart
-              accessibleTitle="Receivables by age"
-              data={receivables.buckets.map((b, i) => ({
-                label: b.label,
-                amountCents: b.amountCents,
-                emphasis: i > 0,
-              }))}
-            />
-          </div>
-        </div>
-
-        <div className="card">
-          <h3 className="text-[1.1875rem] font-semibold m-0 mb-1">Expenses you need to pay</h3>
-          <p className="display-figure text-[1.875rem] m-0 mt-3">
-            {formatCents(payables.outstandingCents)}{' '}
-            <span className="text-xs font-normal text-[var(--muted)]">{currency}</span>
-          </p>
-          <dl className="flex flex-col gap-2 mt-4">
-            <div className="flex justify-between gap-4">
-              <dt className="text-[var(--muted)]">
-                <Link to="/expenses?status=POSTED&settlement=OUTSTANDING">Awaiting payment</Link>
-              </dt>
-              <dd className="m-0 tabular-nums whitespace-nowrap">
-                {formatCents(payables.outstandingCents - payables.overdueCents)}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-[var(--muted)]">
-                <Link to="/expenses?status=POSTED&settlement=OVERDUE">Overdue</Link>
-              </dt>
-              <dd className="m-0 tabular-nums whitespace-nowrap" style={{ color: payables.overdueCents > 0 ? 'var(--bad)' : undefined }}>
-                {formatCents(payables.overdueCents)}
-              </dd>
-            </div>
-            <div className="flex justify-between gap-4">
-              <dt className="text-[var(--muted)]">
-                <Link to="/expenses?status=AWAITING_APPROVAL">To review</Link>
-              </dt>
-              <dd className="m-0 tabular-nums whitespace-nowrap">{formatCents(payables.awaitingReviewCents)}</dd>
-            </div>
-          </dl>
-          <p className="text-xs text-[var(--muted)] m-0 mt-2">Bills entered but not yet approved.</p>
-          {payables.draftCount > 0 && (
-            <p className="text-xs text-[var(--muted)] m-0 mt-1">
-              <Link to="/expenses?status=DRAFT">
-                {payables.draftCount} draft {payables.draftCount === 1 ? 'expense' : 'expenses'}
-              </Link>
-            </p>
-          )}
-          <div className="mt-3">
-            <BarChart
-              accessibleTitle="Payables by age"
-              data={payables.buckets.map((b, i) => ({
-                label: b.label,
-                amountCents: b.amountCents,
-                emphasis: i > 0,
-              }))}
-            />
-          </div>
-        </div>
-      </div>
-
-      <InboxSummaryCard />
-
-      <InventoryOverview />
-
-      <div className="card">
-        <h3 className="text-[1.1875rem] font-semibold m-0 mb-4">Last 6 months</h3>
-        <TrendChart points={trend} />
-      </div>
-
-      <div className="card">
-        <h3 className="text-[1.1875rem] font-semibold m-0 mb-4">Recent entries</h3>
-        {activity.recentEntries.length === 0 ? (
-          <p className="text-sm text-[var(--muted)] m-0">No activity yet.</p>
-        ) : (
-          <div className="rounded-lg border border-[var(--border)] overflow-x-auto">
-            <table className="w-full border-collapse text-sm min-w-[28rem]">
-              <thead>
-                <tr className="text-left text-[var(--muted)] text-xs uppercase tracking-wide">
-                  <th className="p-3 font-medium">Date</th>
-                  <th className="p-3 font-medium">Description</th>
-                  <th className="p-3 font-medium text-right">Lines</th>
-                  <th className="p-3 font-medium text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activity.recentEntries.map((entry) => (
-                  <tr key={entry.id} className="border-t border-[var(--border)]">
-                    <td className="p-3">
-                      <Link to="/journals" className="text-[var(--text)]">
-                        {formatDate(entry.entryDate)}
-                      </Link>
-                    </td>
-                    <td className="p-3">{entry.description ?? '—'}</td>
-                    <td className="p-3 text-right tabular-nums">{entry.lines.length}</td>
-                    <td className="p-3 text-right tabular-nums">
-                      {formatCents(entryTotalCents(entry.lines))}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <Alert
-        tone={integrity.isBalanced ? 'good' : 'danger'}
-        role="status"
-        title={
-          integrity.isBalanced
-            ? 'Debits equal credits exactly.'
-            : `Books are not balanced — out by ${formatCents(Math.abs(integrity.totalDebitCents - integrity.totalCreditCents))}.`
-        }
-      />
     </section>
   );
 }

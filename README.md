@@ -21,7 +21,7 @@ The demo company (`npm run seed:demo`): seven months of a fabrication business, 
 
 | | |
 |---|---|
-| ![Dashboard](docs/screenshots/dashboard.png) **Dashboard** — position, the accounting equation, receivables and payables aging, inventory and a six-month trend | ![Invoices](docs/screenshots/invoices.png) **Invoices** — status and settlement, server-side sorting on every column |
+| ![Dashboard](docs/screenshots/dashboard.png) **Dashboard** — one screen, no scrolling: cash, net income, what you're owed and what you owe, a six-month trend, what needs attention, aging and health ratios | ![Invoices](docs/screenshots/invoices.png) **Invoices** — status and settlement, server-side sorting on every column |
 | ![Bank reconciliation](docs/screenshots/bank-reconciliation.png) **Bank reconciliation** — the ledger's cash against every imported statement line, to the cent | ![Profit and loss](docs/screenshots/profit-and-loss.png) **Profit & loss** — derived from the ledger on every read |
 | ![Stock on hand](docs/screenshots/stock-on-hand.png) **Stock on hand** — perpetual inventory, valued and tied to the general ledger | ![Dark theme](docs/screenshots/dashboard-dark.png) **Dark theme** — light, dark or follow the system |
 | ![Sign in](docs/screenshots/sign-in.png) **Sign in** — with a one-click entry to the demo company | |
