@@ -51,6 +51,19 @@ Phases are sequential. Where a **Gate** is listed, do not start the gated work f
 | **49 ✅ done** | The Australian edition: region, GST codes, BAS, tax invoices, ABN, ABA, TPAR — [australia.md](australia.md). Slices 49a–49i, one commit each; see [Phase 49, as delivered](#phase-49-as-delivered) | Needs 45, 46a, 48 |
 | **47 ✅ done** | Accounting — business snapshot: `GET /reports/business-snapshot` (performance, position, seven integer-bp ratios against the prior period, AR/AP aging, 12-month trend; CSV/XLSX/PDF export), a Recharts report page and four dashboard health tiles, and an optional `accounts.balance_sheet_class` override (migration `104`). Phases 39–46 have their own "as delivered" sections below. |
 
+### Proposed, not built: Simple Books (2026-12-14)
+
+A proposed change of direction: accounting for owners who don't know debits and credits, recorded by a chat bookkeeper (in-app, WhatsApp, embeddable widget), with their accountant reviewing. **Nothing below is built, approved or numbered.** A phase number is assigned only when work starts. Strategy: [simple-books-strategy.md](simple-books-strategy.md) · architecture: [conversational-bookkeeper-architecture.md](conversational-bookkeeper-architecture.md) · pricing: [pricing-and-billing.md](pricing-and-billing.md) · regions: [regional-strategy.md](regional-strategy.md).
+
+| Milestone | Scope | Gate |
+|---|---|---|
+| **M0** | Amend hard rule 14 for a second LLM module (master-plan D3); intent schema; posting rules as pure, table-tested functions; eval set v1 | Owner sign-off on the rule 14 change |
+| **M1** | Bookkeeper module, in-app chat: sale, receipt, expense, payment, query, undo; confirm every transaction | Needs M0 |
+| **M2** | Full intent catalogue incl. a money-movement service; accountant review queue; auto-post policy; subscription billing in parallel | Needs M1 |
+| **M3** | WhatsApp channel (pattern ported from nexus) | Needs M2; Meta business verification |
+| **M4** | Embeddable widget | Needs M2 |
+| **M5** | Voice notes; bill photos through capture; summaries | Needs M3 |
+
 **Phase 18 is numbered after 17 but applied before it** — 17 stays deferred; migration numbers and phase numbers both simply follow build order from here, not a fixed sequence decided in advance. This is the first phase of the suite's second stage — showcase, integrate, guide, automate — laid out in full in the strategic plan that opened it. Phase 19 delivered the AP-Flow slice of that plan's "multi-provider AI layer" theme; Phase 19.1 (AI usage metering), 19.2 (Google Drive intake), 19.3 (that intake promoted to the platform) and 19.4 (duplicate-content capture, a bug found through 19.3's own real-world use) delivered the rest of the "automations" theme's AP-Flow slice, as half-steps rather than a renumbering. Phases 20–23 (a verification sweep, app enablement and cross-app connections, an in-app help center, and the remainder of the automations theme beyond AP-Flow) **keep their reserved names and stay unstarted** — Phase 24 is a direct feature request (payment terms, an item catalogue, a party importer, UI corrections), outside that strategic sequence, and takes the next free number rather than colliding with 20–23, the same reasoning that let Phase 18 jump ahead of 17.
 
 **Integration tests are not a phase.** They start in Phase 1 and grow with every module — see [testing.md](testing.md).
